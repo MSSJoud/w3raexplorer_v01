@@ -1,8 +1,10 @@
-import scipy.io
-import netCDF4 as nc
-import numpy as np
+import argparse
 import os
 import subprocess
+
+import netCDF4 as nc
+import numpy as np
+import scipy.io
 
 
 """
@@ -33,7 +35,7 @@ Usage:
 ------
 Place this script in your working directory with access to .mat files.
 Run the script with:
-    python3 W3RA_mat_2netcdf.py --input_dir /path/to/matfiles --output /path/to/output.nc
+    python3 tools/w3ra_mat_2netcdf.py --input-dir /path/to/matfiles --latlon-file /path/to/LatLon.mat --output-file /path/to/output.nc
 
 Dependencies:
 -------------
@@ -129,18 +131,32 @@ def convert_w3ra_mat_to_netcdf(input_dir, latlon_file, output_file):
 
     print(f"Multi-year NetCDF saved at {output_file}")
 
-# Example usage
-if __name__ == "__main__":
-    input_dir = "/home/ubuntu/data_AOI-3/w3ra_aoi_3/"
-    latlon_file = "/home/ubuntu/data_AOI-3/w3ra_aoi_3/LatLon.mat"
-    output_file = "/home/ubuntu/data_AOI-3/w3ra_aoi_3/netcdf/W3RA_2010_2024_.nc"
+def parse_args():
+    parser = argparse.ArgumentParser(description="Convert W3RA yearly .mat files into a single NetCDF product.")
+    parser.add_argument("--input-dir", required=True, help="Directory containing yearly W3RA .mat files.")
+    parser.add_argument("--latlon-file", required=True, help="Path to LatLon.mat containing lat_EU and lon_EU.")
+    parser.add_argument("--output-file", required=True, help="Path to output NetCDF file.")
+    parser.add_argument(
+        "--extract-sg",
+        action="store_true",
+        help="Also extract Sg_EU_* variables into a separate NetCDF file using ncks/ncdump if available.",
+    )
+    return parser.parse_args()
 
-    convert_w3ra_mat_to_netcdf(input_dir, latlon_file, output_file)
 
-
-# Extract all Sg_EU variables into a separate file 
-    sg_output_file = output_file.replace("W3RA_2010_2024_.nc", "W3RA_Sg_EU.nc")
-    extract_command = f"ncks -v $(ncdump -h {output_file} | grep Sg_EU | awk '{{print $1}}' | grep -o 'Sg_EU_[0-9]*' | tr '\n' ',') -O {output_file} {sg_output_file}"
+def extract_sg_variables(output_file):
+    sg_output_file = output_file.replace(".nc", "_Sg_EU.nc")
+    extract_command = (
+        f"ncks -v $(ncdump -h {output_file} | grep Sg_EU | awk '{{print $1}}' | "
+        f"grep -o 'Sg_EU_[0-9]*' | tr '\\n' ',') -O {output_file} {sg_output_file}"
+    )
     print(f"Running extraction command: {extract_command}")
     subprocess.run(extract_command, shell=True, check=True)
     print(f"\u2705 Extracted Sg_EU variables into {sg_output_file}")
+
+
+if __name__ == "__main__":
+    args = parse_args()
+    convert_w3ra_mat_to_netcdf(args.input_dir, args.latlon_file, args.output_file)
+    if args.extract_sg:
+        extract_sg_variables(args.output_file)

@@ -4,9 +4,8 @@ import pandas as pd
 from shapely.geometry import Point
 import os
 import argparse
-from pyproj import CRS
 
-def extract_netcdf_data(netcdf_file):
+def extract_netcdf_data(netcdf_file, stride=1, summary_only=False):
     """
     Extracts (lat, lon) and time-series data from a NetCDF file
     for variables that have dimensions (time, lat, lon).
@@ -32,13 +31,20 @@ def extract_netcdf_data(netcdf_file):
         raise ValueError("No 3D variables with (time, lat, lon) found in this NetCDF file.")
 
     records = []
-    for i, lat in enumerate(latitudes):
-        for j, lon in enumerate(longitudes):
+    for i in range(0, len(latitudes), stride):
+        lat = latitudes[i]
+        for j in range(0, len(longitudes), stride):
+            lon = longitudes[j]
             geom = Point(lon, lat)
             record = {"geometry": geom, "latitude": float(lat), "longitude": float(lon)}
             for var in valid_vars:
                 try:
-                    record[var] = dataset.variables[var][:, i, j].tolist()
+                    values = dataset.variables[var][:, i, j]
+                    if summary_only:
+                        record[f"{var}_mean"] = float(pd.Series(values).mean())
+                        record[f"{var}_std"] = float(pd.Series(values).std())
+                    else:
+                        record[var] = dataset.variables[var][:, i, j].tolist()
                 except Exception as e:
                     print(f"Warning: Skipped variable {var} due to error: {e}")
             records.append(record)
@@ -46,13 +52,13 @@ def extract_netcdf_data(netcdf_file):
     dataset.close()
     return records
 
-def save_as_shapefile(records, output_shp):
+def save_as_vector(records, output_file, driver="ESRI Shapefile"):
     """
-    Saves extracted NetCDF data as a Shapefile using raw WKT to avoid EPSG lookup.
+    Saves extracted NetCDF data as a vector file using raw WKT to avoid EPSG lookup.
     
     Parameters:
         records (list): List of dictionaries containing extracted data.
-        output_shp (str): Path to save the shapefile.
+        output_file (str): Path to save the vector file.
     """
     
     gdf = gpd.GeoDataFrame(records, geometry="geometry")
@@ -66,9 +72,9 @@ def save_as_shapefile(records, output_shp):
     )
 
     gdf.set_crs(wkt_4326, inplace=True)  # Avoid EPSG lookup entirely
-    os.makedirs(os.path.dirname(output_shp), exist_ok=True)
-    gdf.to_file(output_shp)
-    print("✓ Shapefile saved:", output_shp)
+    os.makedirs(os.path.dirname(output_file), exist_ok=True)
+    gdf.to_file(output_file, driver=driver)
+    print("✓ Vector file saved:", output_file)
 
 def save_as_csv(records, output_csv):
     df = pd.DataFrame(records)
@@ -76,25 +82,40 @@ def save_as_csv(records, output_csv):
     df.to_csv(output_csv, index=False)
     print("✓ CSV saved:", output_csv)
 
-def netcdf_to_geodata(netcdf_file, output_file, file_type="shp", verbose=False):
-    records = extract_netcdf_data(netcdf_file)
+def netcdf_to_geodata(netcdf_file, output_file, file_type="shp", stride=1, summary_only=False, verbose=False):
+    records = extract_netcdf_data(netcdf_file, stride=stride, summary_only=summary_only)
 
     if file_type == "shp":
-        save_as_shapefile(records, output_file)
+        save_as_vector(records, output_file, driver="ESRI Shapefile")
+    elif file_type == "gpkg":
+        save_as_vector(records, output_file, driver="GPKG")
     elif file_type == "csv":
         save_as_csv(records, output_file)
     else:
-        raise ValueError("Invalid file_type. Choose 'shp' or 'csv'.")
+        raise ValueError("Invalid file_type. Choose 'shp', 'gpkg', or 'csv'.")
 
     if verbose:
         print(f"Finished processing NetCDF: {netcdf_file}")
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Convert NetCDF to Shapefile or CSV.")
+    parser = argparse.ArgumentParser(description="Convert NetCDF to a vector preview or CSV.")
     parser.add_argument("--input", required=True, help="Path to the NetCDF file")
     parser.add_argument("--output", required=True, help="Path to the output file")
-    parser.add_argument("--type", choices=["shp", "csv"], required=True, help="Output format")
+    parser.add_argument("--type", choices=["shp", "gpkg", "csv"], required=True, help="Output format")
+    parser.add_argument("--stride", type=int, default=1, help="Sample every Nth grid cell in each direction.")
+    parser.add_argument(
+        "--summary-only",
+        action="store_true",
+        help="Store summary statistics instead of full time-series arrays in attributes.",
+    )
     parser.add_argument("--verbose", action="store_true", help="Enable verbose output")
 
     args = parser.parse_args()
-    netcdf_to_geodata(args.input, args.output, args.type, verbose=args.verbose)
+    netcdf_to_geodata(
+        args.input,
+        args.output,
+        args.type,
+        stride=max(args.stride, 1),
+        summary_only=args.summary_only,
+        verbose=args.verbose,
+    )
